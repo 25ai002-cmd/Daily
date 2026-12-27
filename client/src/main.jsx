@@ -28,26 +28,12 @@ const authError = hash.get('error') || '';
 if (authError) history.replaceState(null, '', '/');
 
 function Auth() {
-  const [isNew, setNew] = useState(false), [error, setError] = useState(authError), [busy, setBusy] = useState(false);
-  async function submit(e) {
-    e.preventDefault(); setBusy(true); setError('');
-    const f = Object.fromEntries(new FormData(e.target));
-    try {
-      const r = await api(`/auth/${isNew ? 'register' : 'login'}`, 'POST', { ...f, age14: f.age14 === 'on' });
-      sessionStorage.token = r.token; location.assign('/');
-    } catch (x) { setError(x.message); setBusy(false); }
-  }
-  return <form onSubmit={submit} className="panel mx-auto mt-16 max-w-sm space-y-3">
+  return <div className="panel mx-auto mt-16 max-w-sm space-y-4 text-center">
     <h1 className="text-2xl font-semibold">LifeSync</h1>
-    {isNew && <input name="name" placeholder="Your name" required />}
-    <input name="email" type="email" placeholder="Email" required />
-    <input name="password" type="password" placeholder="Password (8+ characters)" minLength={8} required />
-    {isNew && <label className="flex gap-2"><input name="age14" type="checkbox" className="!w-auto" required />I am 14 or older</label>}
-    {error && <p role="alert" className="text-red-700">{error}</p>}
-    <button disabled={busy}>{isNew ? 'Create account' : 'Log in'}</button>
-    <a href={`${API}/api/auth/google`} className="block w-full rounded border border-slate-300 py-2 text-center text-sm font-medium text-slate-800 hover:bg-slate-50">Continue with Google</a>
-    <button type="button" className="quiet" onClick={() => setNew(!isNew)}>{isNew ? 'I have an account' : 'Create an account'}</button>
-  </form>;
+    <p className="text-sm text-slate-600">Sign in with your Google account to continue.</p>
+    {authError && <p role="alert" className="text-red-700">{authError}</p>}
+    <a href={`${API}/api/auth/google`} className="block w-full rounded bg-slate-900 py-2.5 text-center text-sm font-medium text-white hover:bg-slate-800">Continue with Google</a>
+  </div>;
 }
 
 function Dashboard() {

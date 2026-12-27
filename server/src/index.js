@@ -1,8 +1,6 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
-import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { PrismaClient } from '@prisma/client';
@@ -20,20 +18,7 @@ app.use(helmet(), cors({ origin: frontendOrigin }), express.json({ limit: '50kb'
 const fail = (status, message) => Object.assign(new Error(message), { status });
 app.get('/api/health', async (req, res) => { await db.$queryRaw`SELECT 1`; res.json({ ok: true }); });
 
-const limit = rateLimit({ windowMs: 15 * 60e3, limit: 20 });
-const creds = z.object({ email: z.string().email().toLowerCase(), password: z.string().min(8).max(72) });
 const token = (u) => ({ token: jwt.sign({ sub: u.id }, JWT_SECRET, { expiresIn: '1d' }), name: u.name });
-app.post('/api/auth/register', limit, async (req, res) => {
-  const { email, password, name } = creds.extend({ name: z.string().trim().min(1).max(60), age14: z.literal(true) }).parse(req.body);
-  const user = await db.user.create({ data: { email, name, passwordHash: await bcrypt.hash(password, 12), categories: { create: defaultCategories.map((name) => ({ name })) } } });
-  res.status(201).json(token(user));
-});
-app.post('/api/auth/login', limit, async (req, res) => {
-  const { email, password } = creds.parse(req.body);
-  const user = await db.user.findUnique({ where: { email } });
-  if (!user || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) throw fail(401, 'Wrong email or password');
-  res.json(token(user));
-});
 const googleRedirectUri = (req) => `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
 app.get('/api/auth/google', (req, res) => {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) throw fail(503, 'Google sign-in is not configured');
