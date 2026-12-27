@@ -75,6 +75,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
   }
 });
 app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
   try { req.userId = jwt.verify(req.headers.authorization?.split(' ')[1], JWT_SECRET, { algorithms: ['HS256'] }).sub; }
   catch { throw fail(401, 'Please log in again'); }
   next();

@@ -438,7 +438,9 @@ function App() {
           <button
             className="btn-ghost ml-auto text-xs"
             onClick={() => {
+              if (!confirm('Log out of LifeSync?')) return;
               sessionStorage.clear();
+              localStorage.clear();
               location.assign('/');
             }}
           >
