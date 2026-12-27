@@ -7,6 +7,25 @@ import './style.css';
 const API = import.meta.env.VITE_API_URL;
 const inr = (p) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(p / 100);
 
+function AnimatedCurrency({ value }) {
+  const [display, setDisplay] = useState(0);
+  useEffect(() => {
+    let raf;
+    const start = performance.now();
+    const from = 0;
+    const duration = 450;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplay(Math.round(from + (value - from) * eased));
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{inr(display)}</>;
+}
+
 async function api(path, method = 'GET', body) {
   const res = await fetch(`${API}/api${path}`, {
     method,
@@ -330,12 +349,12 @@ function Dashboard() {
 
   const budgetLeft = d.budget == null ? null : d.budget - d.total;
   const stats = [
-    ['Spent today', inr(d.today), 'text-slate-900'],
-    ['Spent this month', inr(d.total), 'text-slate-900'],
-    ['Income this month', inr(d.income), 'text-emerald-700'],
-    ['Budget remaining', budgetLeft == null ? 'Not set' : inr(budgetLeft), budgetLeft == null ? 'text-slate-400' : budgetLeft < 0 ? 'text-rose-600' : 'text-emerald-700'],
-    ['Daily average', inr(d.dailyAverage), 'text-slate-900'],
-    ['Last month', inr(d.lastMonth), 'text-slate-600'],
+    ['Spent today', Number(d.today), 'text-slate-900'],
+    ['Spent this month', Number(d.total), 'text-slate-900'],
+    ['Income this month', Number(d.income), 'text-emerald-700'],
+    ['Budget remaining', budgetLeft == null ? 'Not set' : Number(budgetLeft), budgetLeft == null ? 'text-slate-400' : budgetLeft < 0 ? 'text-rose-600' : 'text-emerald-700'],
+    ['Daily average', Number(d.dailyAverage), 'text-slate-900'],
+    ['Last month', Number(d.lastMonth), 'text-slate-600'],
   ];
 
   return (
@@ -360,10 +379,12 @@ function Dashboard() {
       <Status data={d} error={error} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {stats.map(([label, val, tone]) => (
-          <div className="panel" key={label}>
+        {stats.map(([label, val, tone], idx) => (
+          <div className="panel animate-stagger" style={{ animationDelay: `${idx * 45}ms` }} key={label}>
             <p className="text-xs font-medium uppercase tracking-wider text-slate-500">{label}</p>
-            <p className={`mt-2 text-2xl font-semibold tabular-nums tracking-tight ${tone}`}>{val}</p>
+            <p className={`mt-2 text-2xl font-semibold tabular-nums tracking-tight ${tone}`}>
+              {typeof val === 'number' ? <AnimatedCurrency value={val} /> : val}
+            </p>
           </div>
         ))}
       </div>
@@ -531,7 +552,7 @@ function List({ name }) {
                         {name === 'goals' && (
                           <div className="flex items-center gap-2">
                             <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
-                              <div className="h-full rounded-full bg-slate-900" style={{ width: `${r.progress}%` }} />
+                              <div className="animate-bar h-full rounded-full bg-slate-900" style={{ width: `${r.progress}%` }} />
                             </div>
                             <span className="tabular-nums font-medium text-slate-700">{r.progress}%</span>
                           </div>
