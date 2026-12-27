@@ -8,13 +8,15 @@ import { z } from 'zod';
 import { PrismaClient } from '@prisma/client';
 import { today, monthRange, streak } from './lib.js';
 
-const { JWT_SECRET, FRONTEND_URL, PORT = 4000 } = process.env;
+const { JWT_SECRET, FRONTEND_URL, PORT = 4000, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = process.env;
 if (!JWT_SECRET || !FRONTEND_URL) throw new Error('Set JWT_SECRET and FRONTEND_URL');
+const frontendOrigin = FRONTEND_URL.replace(/\/$/, '');
+const defaultCategories = ['Food', 'Travel', 'Education', 'Bills', 'Shopping', 'Health', 'Fun', 'Other'];
 BigInt.prototype.toJSON = function () { return Number(this); };
 const db = new PrismaClient();
 const app = express();
 app.set('trust proxy', 1);
-app.use(helmet(), cors({ origin: FRONTEND_URL.replace(/\/$/, '') }), express.json({ limit: '50kb' }));
+app.use(helmet(), cors({ origin: frontendOrigin }), express.json({ limit: '50kb' }));
 const fail = (status, message) => Object.assign(new Error(message), { status });
 app.get('/api/health', async (req, res) => { await db.$queryRaw`SELECT 1`; res.json({ ok: true }); });
 
@@ -23,15 +25,69 @@ const creds = z.object({ email: z.string().email().toLowerCase(), password: z.st
 const token = (u) => ({ token: jwt.sign({ sub: u.id }, JWT_SECRET, { expiresIn: '1d' }), name: u.name });
 app.post('/api/auth/register', limit, async (req, res) => {
   const { email, password, name } = creds.extend({ name: z.string().trim().min(1).max(60), age14: z.literal(true) }).parse(req.body);
-  const names = ['Food', 'Travel', 'Education', 'Bills', 'Shopping', 'Health', 'Fun', 'Other'];
-  const user = await db.user.create({ data: { email, name, passwordHash: await bcrypt.hash(password, 12), categories: { create: names.map((name) => ({ name })) } } });
+  const user = await db.user.create({ data: { email, name, passwordHash: await bcrypt.hash(password, 12), categories: { create: defaultCategories.map((name) => ({ name })) } } });
   res.status(201).json(token(user));
 });
 app.post('/api/auth/login', limit, async (req, res) => {
   const { email, password } = creds.parse(req.body);
   const user = await db.user.findUnique({ where: { email } });
-  if (!user || !(await bcrypt.compare(password, user.passwordHash))) throw fail(401, 'Wrong email or password');
+  if (!user || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) throw fail(401, 'Wrong email or password');
   res.json(token(user));
+});
+const googleRedirectUri = (req) => `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
+app.get('/api/auth/google', (req, res) => {
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) throw fail(503, 'Google sign-in is not configured');
+  const state = jwt.sign({ purpose: 'google_oauth' }, JWT_SECRET, { expiresIn: '10m' });
+  const params = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: googleRedirectUri(req),
+    response_type: 'code',
+    scope: 'openid email profile',
+    state,
+    prompt: 'select_account',
+  });
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+});
+app.get('/api/auth/google/callback', async (req, res) => {
+  try {
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) throw fail(503, 'Google sign-in is not configured');
+    const { code, state, error } = req.query;
+    if (error || typeof code !== 'string' || typeof state !== 'string') throw fail(400, 'Google sign-in cancelled');
+    const verified = jwt.verify(state, JWT_SECRET, { algorithms: ['HS256'] });
+    if (verified.purpose !== 'google_oauth') throw fail(400, 'Invalid OAuth state');
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        code,
+        grant_type: 'authorization_code',
+        redirect_uri: googleRedirectUri(req),
+      }),
+    });
+    const tokens = await tokenRes.json();
+    if (!tokenRes.ok || !tokens.access_token) throw fail(401, 'Google token exchange failed');
+    const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+    });
+    const info = await userRes.json();
+    if (!userRes.ok || !info.email || !info.email_verified) throw fail(401, 'Verified Google email required');
+    const email = info.email.toLowerCase();
+    let user = await db.user.findUnique({ where: { email } });
+    if (!user) {
+      user = await db.user.create({
+        data: {
+          email,
+          name: (info.name || email.split('@')[0]).slice(0, 60),
+          categories: { create: defaultCategories.map((name) => ({ name })) },
+        },
+      });
+    }
+    res.redirect(`${frontendOrigin}/#token=${encodeURIComponent(token(user).token)}`);
+  } catch (err) {
+    res.redirect(`${frontendOrigin}/#error=${encodeURIComponent(err.status ? err.message : 'Google sign-in failed')}`);
+  }
 });
 app.use('/api', (req, res, next) => {
   try { req.userId = jwt.verify(req.headers.authorization?.split(' ')[1], JWT_SECRET, { algorithms: ['HS256'] }).sub; }

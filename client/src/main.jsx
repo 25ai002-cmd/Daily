@@ -22,8 +22,13 @@ function useData(path) {
 }
 const Status = ({ data, error }) => <>{error && <p role="alert" className="text-red-700">{error}</p>}{!data && !error && <p>Loading…</p>}</>;
 
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get('token')) { sessionStorage.token = hash.get('token'); history.replaceState(null, '', '/'); }
+const authError = hash.get('error') || '';
+if (authError) history.replaceState(null, '', '/');
+
 function Auth() {
-  const [isNew, setNew] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [isNew, setNew] = useState(false), [error, setError] = useState(authError), [busy, setBusy] = useState(false);
   async function submit(e) {
     e.preventDefault(); setBusy(true); setError('');
     const f = Object.fromEntries(new FormData(e.target));
@@ -40,6 +45,7 @@ function Auth() {
     {isNew && <label className="flex gap-2"><input name="age14" type="checkbox" className="!w-auto" required />I am 14 or older</label>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     <button disabled={busy}>{isNew ? 'Create account' : 'Log in'}</button>
+    <a href={`${API}/api/auth/google`} className="block w-full rounded border border-slate-300 py-2 text-center text-sm font-medium text-slate-800 hover:bg-slate-50">Continue with Google</a>
     <button type="button" className="quiet" onClick={() => setNew(!isNew)}>{isNew ? 'I have an account' : 'Create an account'}</button>
   </form>;
 }
