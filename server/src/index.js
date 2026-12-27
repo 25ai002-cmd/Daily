@@ -153,6 +153,59 @@ app.get('/api/dashboard', async (req, res) => {
   if (budget && total > Number(budget.amount) * 0.8) insights.push('You have used over 80% of this month’s budget.');
   res.json({ total, today: todays._sum.amount ?? 0, income: income._sum.amount ?? 0, budget: budget?.amount ?? null, dailyAverage: total / Number(today().slice(8)), lastMonth: last, byCategory, insights });
 });
+app.get('/api/calendar', async (req, res) => {
+  const period = z.enum(['week', 'month', 'year']).default('month').parse(req.query.period);
+  const anchorStr = z.string().date().default(today()).parse(req.query.date);
+  const anchor = new Date(`${anchorStr}T00:00:00Z`);
+  let start, end, label;
+  if (period === 'week') {
+    const offset = (anchor.getUTCDay() + 6) % 7;
+    start = new Date(anchor);
+    start.setUTCDate(anchor.getUTCDate() - offset);
+    end = new Date(start);
+    end.setUTCDate(start.getUTCDate() + 7);
+    const endInc = new Date(end.getTime() - 864e5);
+    const fmt = (d) => d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    label = `${fmt(start)} – ${fmt(endInc)}, ${endInc.getUTCFullYear()}`;
+  } else if (period === 'year') {
+    const y = anchor.getUTCFullYear();
+    start = new Date(Date.UTC(y, 0, 1));
+    end = new Date(Date.UTC(y + 1, 0, 1));
+    label = String(y);
+  } else {
+    start = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), 1));
+    end = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 1));
+    label = start.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  }
+  const range = { gte: start, lt: end };
+  const [expenses, incomes, habitLogs, tasks] = await Promise.all([
+    db.expense.findMany({ where: { userId: req.userId, date: range }, select: { amount: true, date: true } }),
+    db.income.findMany({ where: { userId: req.userId, date: range }, select: { amount: true, date: true } }),
+    db.habitLog.findMany({ where: { habit: { userId: req.userId }, date: range }, select: { date: true } }),
+    db.task.findMany({ where: { userId: req.userId, due: range }, select: { due: true, done: true } }),
+  ]);
+  const map = new Map();
+  const keyFor = (d) => (period === 'year' ? d.toISOString().slice(0, 7) : d.toISOString().slice(0, 10));
+  if (period === 'year') {
+    for (let m = 0; m < 12; m++) {
+      const d = new Date(Date.UTC(start.getUTCFullYear(), m, 1));
+      map.set(keyFor(d), { key: keyFor(d), label: d.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }), spent: 0, income: 0, habits: 0, tasks: 0 });
+    }
+  } else {
+    for (let d = new Date(start); d < end; d.setUTCDate(d.getUTCDate() + 1)) {
+      const k = keyFor(d);
+      const lbl = period === 'week' ? d.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' }) : String(d.getUTCDate());
+      map.set(k, { key: k, label: lbl, day: d.getUTCDate(), spent: 0, income: 0, habits: 0, tasks: 0 });
+    }
+  }
+  for (const e of expenses) { const b = map.get(keyFor(e.date)); if (b) b.spent += Number(e.amount); }
+  for (const i of incomes) { const b = map.get(keyFor(i.date)); if (b) b.income += Number(i.amount); }
+  for (const h of habitLogs) { const b = map.get(keyFor(h.date)); if (b) b.habits += 1; }
+  for (const t of tasks) { const b = t.due && map.get(keyFor(t.due)); if (b) b.tasks += 1; }
+  const series = Array.from(map.values());
+  const totals = series.reduce((a, b) => ({ spent: a.spent + b.spent, income: a.income + b.income, habits: a.habits + b.habits, tasks: a.tasks + b.tasks }), { spent: 0, income: 0, habits: 0, tasks: 0 });
+  res.json({ period, label, start: start.toISOString().slice(0, 10), firstWeekday: (start.getUTCDay() + 6) % 7, series, totals: { ...totals, net: totals.income - totals.spent } });
+});
 app.get('/api/export', async (req, res) => {
   const { passwordHash, ...data } = await db.user.findUnique({ where: { id: req.userId }, include: { categories: true, expenses: true, incomes: true, budgets: true, tasks: true, goals: true, habits: { include: { logs: true } } } });
   res.json(data);

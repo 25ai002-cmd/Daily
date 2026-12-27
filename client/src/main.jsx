@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { BrowserRouter, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import './style.css';
 
 const API = import.meta.env.VITE_API_URL;
@@ -115,6 +115,215 @@ function Auth() {
   );
 }
 
+function shiftDate(dateStr, period, dir) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (period === 'week') d.setUTCDate(d.getUTCDate() + dir * 7);
+  else if (period === 'month') d.setUTCMonth(d.getUTCMonth() + dir, 1);
+  else d.setUTCFullYear(d.getUTCFullYear() + dir, 0, 1);
+  return d.toISOString().slice(0, 10);
+}
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const PERIODS = [
+  ['week', 'Weekly'],
+  ['month', 'Monthly'],
+  ['year', 'Yearly'],
+];
+
+function CalendarSection() {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [period, setPeriod] = useState('month');
+  const [anchor, setAnchor] = useState(todayStr);
+  const [selected, setSelected] = useState(null);
+  const { data: cal, error } = useData(`/calendar?period=${period}&date=${anchor}`);
+
+  const maxSpent = cal ? Math.max(...cal.series.map((s) => s.spent), 1) : 1;
+  const activeIdx = PERIODS.findIndex(([p]) => p === period);
+
+  return (
+    <div className="panel space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">Activity &amp; Cash Flow Calendar</h2>
+          <p className="text-xs text-slate-500">{cal?.label ?? 'Loading period…'}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative grid grid-cols-3 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <span
+              className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-md bg-white shadow-xs transition-transform duration-200 ease-out"
+              style={{ transform: `translateX(${activeIdx * 100}%)` }}
+            />
+            {PERIODS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => { setPeriod(id); setSelected(null); }}
+                className={`relative z-10 rounded-md px-3 py-1 text-xs font-medium transition-colors duration-150 ${
+                  period === id ? 'text-slate-900' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => { setAnchor(shiftDate(anchor, period, -1)); setSelected(null); }} aria-label="Previous period">‹</button>
+            <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => { setAnchor(todayStr); setSelected(null); }}>Today</button>
+            <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => { setAnchor(shiftDate(anchor, period, 1)); setSelected(null); }} aria-label="Next period">›</button>
+          </div>
+        </div>
+      </div>
+
+      {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+
+      {cal && (
+        <div key={`${period}-${cal.start}`} className="animate-view space-y-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Period Income</p>
+              <p className="mt-1 text-base font-semibold tabular-nums text-emerald-700">{inr(cal.totals.income)}</p>
+            </div>
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Period Spent</p>
+              <p className="mt-1 text-base font-semibold tabular-nums text-slate-900">{inr(cal.totals.spent)}</p>
+            </div>
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Net Savings</p>
+              <p className={`mt-1 text-base font-semibold tabular-nums ${cal.totals.net >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>{inr(cal.totals.net)}</p>
+            </div>
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Habits &amp; Tasks</p>
+              <p className="mt-1 text-base font-semibold tabular-nums text-slate-900">{cal.totals.habits} · {cal.totals.tasks}</p>
+            </div>
+          </div>
+
+          <ResponsiveContainer height={220}>
+            <AreaChart data={cal.series} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="incomeGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#059669" stopOpacity={0.22} />
+                  <stop offset="95%" stopColor="#059669" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="spentGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#0f172a" stopOpacity={0.18} />
+                  <stop offset="95%" stopColor="#0f172a" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+              <XAxis dataKey="label" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
+              <YAxis tickFormatter={(v) => `₹${Math.round(v / 100)}`} tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} width={60} />
+              <Tooltip
+                formatter={(v, name) => [inr(v), name === 'income' ? 'Income' : 'Spent']}
+                contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(15,23,42,0.06)', fontSize: '12px' }}
+              />
+              <Area type="monotone" dataKey="income" stroke="#059669" strokeWidth={2} fill="url(#incomeGrad)" />
+              <Area type="monotone" dataKey="spent" stroke="#0f172a" strokeWidth={2} fill="url(#spentGrad)" />
+            </AreaChart>
+          </ResponsiveContainer>
+
+          {period === 'month' && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                {WEEKDAYS.map((w) => <div key={w}>{w}</div>)}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {Array.from({ length: cal.firstWeekday }).map((_, i) => <div key={`pad-${i}`} className="h-16 rounded-lg bg-slate-50/40" />)}
+                {cal.series.map((d) => {
+                  const ratio = d.spent / maxSpent;
+                  const isToday = d.key === todayStr;
+                  const isSel = selected?.key === d.key;
+                  const bg = d.spent === 0 ? 'bg-white' : ratio > 0.65 ? 'bg-slate-900 text-white' : ratio > 0.25 ? 'bg-slate-200/80' : 'bg-slate-100/80';
+                  return (
+                    <button
+                      key={d.key}
+                      type="button"
+                      onClick={() => setSelected(d)}
+                      className={`flex h-16 flex-col justify-between rounded-lg border p-1.5 text-left transition-all duration-150 hover:scale-[1.02] ${bg} ${
+                        isSel ? 'border-slate-900 ring-2 ring-slate-900/20' : isToday ? 'border-indigo-500' : 'border-slate-200/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-medium">
+                        <span className="tabular-nums">{d.day}</span>
+                        <span className="flex gap-0.5">
+                          {d.habits > 0 && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title={`${d.habits} habits`} />}
+                          {d.tasks > 0 && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title={`${d.tasks} tasks`} />}
+                        </span>
+                      </div>
+                      {d.spent > 0 && (
+                        <span className={`truncate text-[10px] font-medium tabular-nums ${ratio > 0.65 ? 'text-slate-200' : 'text-slate-600'}`}>
+                          {inr(d.spent)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {period === 'week' && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-7">
+              {cal.series.map((d) => (
+                <button
+                  key={d.key}
+                  type="button"
+                  onClick={() => setSelected(d)}
+                  className={`flex flex-col justify-between rounded-lg border p-3 text-left transition-all duration-150 hover:border-slate-300 hover:bg-slate-50 ${
+                    selected?.key === d.key ? 'border-slate-900 bg-slate-50 ring-2 ring-slate-900/15' : 'border-slate-200/80 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-900">{d.label}</span>
+                    <span className="text-[11px] tabular-nums text-slate-400">{d.key.slice(8)}</span>
+                  </div>
+                  <div className="mt-3 space-y-0.5 text-[11px] tabular-nums">
+                    <p className="font-medium text-slate-900">-{inr(d.spent)}</p>
+                    {d.income > 0 && <p className="text-emerald-700">+{inr(d.income)}</p>}
+                    <p className="text-slate-400">{d.habits}h · {d.tasks}t</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {period === 'year' && (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+              {cal.series.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => { setAnchor(`${m.key}-01`); setPeriod('month'); setSelected(null); }}
+                  className="rounded-lg border border-slate-200/80 bg-white p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-slate-900">{m.label}</span>
+                    <span className="text-[11px] text-slate-400">Open ›</span>
+                  </div>
+                  <div className="mt-2 space-y-0.5 text-xs tabular-nums">
+                    <p className="text-emerald-700">In: {inr(m.income)}</p>
+                    <p className="text-slate-700">Out: {inr(m.spent)}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {selected && (
+            <div className="animate-view flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+              <span className="font-semibold text-slate-900 tabular-nums">{selected.key}</span>
+              <span className="text-slate-600 tabular-nums">
+                Spent: <strong className="text-slate-900">{inr(selected.spent)}</strong> · Income: <strong className="text-emerald-700">{inr(selected.income)}</strong> · Habits: <strong>{selected.habits}</strong> · Tasks due: <strong>{selected.tasks}</strong>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Dashboard() {
   const { data: d, error, run } = useData('/dashboard');
   if (!d) return <Status error={error} />;
@@ -158,6 +367,8 @@ function Dashboard() {
           </div>
         ))}
       </div>
+
+      <CalendarSection />
 
       <div className="panel">
         <div className="mb-4 flex items-center justify-between">
@@ -409,6 +620,19 @@ function Settings() {
   );
 }
 
+function AnimatedRoutes() {
+  const { pathname } = useLocation();
+  return (
+    <div key={pathname} className="animate-view">
+      <Routes>
+        <Route path="/" element={<Dashboard />} />
+        {Object.keys(pages).map((n) => <Route key={n} path={`/${n}`} element={<List key={n} name={n} />} />)}
+        <Route path="/settings" element={<Settings />} />
+      </Routes>
+    </div>
+  );
+}
+
 function App() {
   if (!sessionStorage.token) return <Auth />;
   return (
@@ -449,11 +673,7 @@ function App() {
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          {Object.keys(pages).map((n) => <Route key={n} path={`/${n}`} element={<List key={n} name={n} />} />)}
-          <Route path="/settings" element={<Settings />} />
-        </Routes>
+        <AnimatedRoutes />
       </main>
     </BrowserRouter>
   );
